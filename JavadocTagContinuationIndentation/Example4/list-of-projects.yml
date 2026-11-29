@@ -280,7 +280,7 @@ projects:
   - name: Hartshorn
     scm: git
     url: https://github.com/Dockbox-OSS/Hartshorn
-    reference: develop/0.7.0
+    reference: develop/0.8.0
 
   - name: camunda
     scm: git
