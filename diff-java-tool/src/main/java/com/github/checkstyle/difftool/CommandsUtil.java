@@ -21,6 +21,7 @@ package com.github.checkstyle.difftool;
 
 import java.io.File;
 import java.io.IOException;
+import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.TimeUnit;
 
@@ -70,7 +71,7 @@ public final class CommandsUtil {
         final Process process = processBuilder.start();
         final int exitCode = process.waitFor();
         if (exitCode != 0) {
-            throw new CommandExecutionException("Command execution failed", exitCode);
+            throw new CommandExecutionException(buildFailureMessage(cmd, dir), exitCode);
         }
     }
 
@@ -82,6 +83,40 @@ public final class CommandsUtil {
      * @throws InterruptedException if the process is interrupted while waiting
      */
     public static void executeCmd(final String cmd) throws IOException, InterruptedException {
+        executeCmd(cmd, new File("").getAbsoluteFile());
+    }
+
+    /**
+     * Executes a command argument list in the specified directory without shell splitting.
+     *
+     * @param cmd The command and arguments to execute.
+     * @param dir The directory in which to execute the command.
+     * @throws IOException If an I/O error occurs during command execution.
+     * @throws InterruptedException If the process is interrupted while waiting.
+     * @throws CommandExecutionException If the command exits with a non-zero status.
+     */
+    public static void executeCmd(final List<String> cmd, final File dir)
+            throws IOException, InterruptedException {
+        LOGGER.info("Running command: {}", String.join(" ", cmd));
+        final ProcessBuilder processBuilder = new ProcessBuilder(cmd);
+        processBuilder.directory(dir);
+        processBuilder.inheritIO();
+        final Process process = processBuilder.start();
+        final int exitCode = process.waitFor();
+        if (exitCode != 0) {
+            throw new CommandExecutionException(
+                    buildFailureMessage(String.join(" ", cmd), dir), exitCode);
+        }
+    }
+
+    /**
+     * Executes a command argument list in the current working directory without shell splitting.
+     *
+     * @param cmd The command and arguments to execute.
+     * @throws IOException If an I/O error occurs during command execution.
+     * @throws InterruptedException If the process is interrupted while waiting.
+     */
+    public static void executeCmd(final List<String> cmd) throws IOException, InterruptedException {
         executeCmd(cmd, new File("").getAbsoluteFile());
     }
 
@@ -140,7 +175,7 @@ public final class CommandsUtil {
                 left--;
             }
         }
-        throw new IllegalStateException("Error executing command: " + cmd);
+        throw new IllegalStateException(buildFailureMessage(cmd, dir));
     }
 
     /**
@@ -151,6 +186,25 @@ public final class CommandsUtil {
      */
     public static void executeCmdWithRetry(final String cmd) {
         executeCmdWithRetry(cmd, new File("").getAbsoluteFile(), DEFAULT_RETRY_COUNT);
+    }
+
+    /**
+     * Builds a diagnostic message containing both command and working directory.
+     *
+     * @param cmd The command string that failed.
+     * @param dir The working directory where the command was executed.
+     * @return Context-rich failure message.
+     */
+    private static String buildFailureMessage(final String cmd, final File dir) {
+        final String dirPath;
+        if (dir == null) {
+            dirPath = "<default>";
+        }
+        else {
+            dirPath = dir.getAbsolutePath();
+        }
+        return "Command execution failed for command '" + cmd
+                + "' in directory '" + dirPath + "'";
     }
 
     /**
