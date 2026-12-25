@@ -657,11 +657,7 @@ public final class DiffTool {
             }
             runMavenExecution(srcDir, excludes, checkstyleConfig,
                     checkstyleVersion, extraMvnRegressionOptions);
-            String repoPath = repoUrl;
-            if (!"local".equals(repoType)) {
-                repoPath = new File(
-                    CommandsUtil.getOsSpecificPath(reposDir, repoName)).getAbsolutePath();
-            }
+            final String repoPath = getRepoPath(project, reposDir);
             postProcessCheckstyleReport(targetDir, repoName, repoPath);
             deleteDir(CommandsUtil.getOsSpecificPath(srcDir, repoName));
             moveDir(targetDir, CommandsUtil.getOsSpecificPath(reportsDir, repoName));
@@ -697,11 +693,13 @@ public final class DiffTool {
             );
         }
         final String diffToolJarPath = (String) cfg.get("diffToolJarPath");
+        final Map<String, String> refFilesPaths =
+                getRefFilesPaths((String) cfg.get("listOfProjects"), "repositories");
         LOGGER.info("Starting diff report generation ...");
         try (DirectoryStream<Path> stream = Files.newDirectoryStream(Paths.get(patchReportsDir))) {
             for (final Path path : stream) {
                 if (Files.isDirectory(path)) {
-                    processProjectDirectory(cfg, diffToolJarPath, path);
+                    processProjectDirectory(cfg, diffToolJarPath, path, refFilesPaths);
                 }
             }
         }
@@ -713,23 +711,67 @@ public final class DiffTool {
     }
 
     /**
+     * Resolves reference source directory paths for all projects listed in the projects file.
+     *
+     * @param listOfProjectsPath Path to the YAML or properties file listing projects.
+     * @param reposDir Directory where non-local repositories are cloned.
+     * @return Map of project name to resolved reference directory path.
+     * @throws IOException If an I/O error occurs while reading the projects file.
+     */
+    private static Map<String, String> getRefFilesPaths(final String listOfProjectsPath,
+                                                              final String reposDir)
+            throws IOException {
+        final Map<String, String> refFilesPaths = new HashMap<>();
+        if (listOfProjectsPath != null && !listOfProjectsPath.isEmpty()) {
+            final List<Project> projects = parseProjects(listOfProjectsPath);
+            for (final Project project : projects) {
+                refFilesPaths.put(project.getName(), getRepoPath(project, reposDir));
+            }
+        }
+        return refFilesPaths;
+    }
+
+    /**
+     * Resolves the filesystem path for a project's checkout directory.
+     *
+     * @param project Project metadata from the projects list.
+     * @param reposDir Directory where non-local repositories are cloned.
+     * @return The local project URL or the absolute cloned repository path.
+     */
+    private static String getRepoPath(final Project project, final String reposDir) {
+        final String repoPath;
+        if ("local".equals(project.getScm())) {
+            repoPath = project.getUrl();
+        }
+        else {
+            repoPath = new File(
+                    CommandsUtil.getOsSpecificPath(reposDir, project.getName())).getAbsolutePath();
+        }
+        return repoPath;
+    }
+
+    /**
      * Processes a project directory to generate a diff report.
      *
      * @param cfg Configuration parameters.
      * @param diffToolJarPath Path to the diff tool JAR.
      * @param path The project directory to process.
+     * @param refFilesPaths Map of project name to reference files directory path.
      * @throws FileNotFoundException if the target directory does not exist.
      * @throws Exception if an error occurs while processing the project directory.
      */
     private static void processProjectDirectory(final Map<String, Object> cfg,
                                                 final String diffToolJarPath,
-                                                final Path path) throws Exception {
+                                                final Path path,
+                                                final Map<String, String> refFilesPaths)
+            throws Exception {
         final Path fileNamePath = path.getFileName();
         if (fileNamePath != null) {
             final String projectName = fileNamePath.toString();
             final File patchReportDir = new File((String) cfg.get("patchReportsDir"), projectName);
             if (patchReportDir.exists()) {
-                generateProjectDiffReport(cfg, diffToolJarPath, projectName);
+                generateProjectDiffReport(cfg, diffToolJarPath, projectName,
+                        refFilesPaths.get(projectName));
             }
             else {
                 throw new FileNotFoundException(
@@ -744,16 +786,18 @@ public final class DiffTool {
     }
 
     /**
-     * Generates a diff report for a specific project.
+     * Builds the argument list for invoking patch-diff-report-tool on a project.
      *
      * @param cfg Configuration parameters.
      * @param diffToolJarPath Path to the diff tool JAR.
      * @param projectName The name of the project to generate the report for.
-     * @throws Exception if an error occurs while generating the project diff report.
+     * @param refFilesDir Resolved reference directory for the project, or {@code null}.
+     * @return Argument list ready for {@link ProcessBuilder}.
      */
-    private static void generateProjectDiffReport(final Map<String, Object> cfg,
-                                                  final String diffToolJarPath,
-                                                  final String projectName) throws Exception {
+    private static List<String> buildDiffCommand(final Map<String, Object> cfg,
+                                                       final String diffToolJarPath,
+                                                       final String projectName,
+                                                       final String refFilesDir) {
         final String patchReport =
                 Paths.get((String) cfg.get("patchReportsDir"),
                         projectName,
@@ -763,34 +807,60 @@ public final class DiffTool {
                         "diff",
                         projectName).toString();
 
-        logConfigContents((String) cfg.get("patchConfig"));
-        if ("diff".equals(cfg.get("mode"))) {
-            logConfigContents((String) cfg.get("baseConfig"));
-        }
-
-        // Specify the locale explicitly (Locale.getDefault() or a specific one like Locale.US)
-        final StringBuilder diffCmdBuilder = new StringBuilder(String.format(Locale.getDefault(),
-                "java -jar %s --patchReport %s --output %s --patchConfig %s",
-                diffToolJarPath,
-                patchReport,
-                outputDir,
-                new File((String) cfg.get("patchConfig")).getName()));
+        final List<String> diffCmd = new ArrayList<>();
+        diffCmd.add("java");
+        diffCmd.add("-jar");
+        diffCmd.add(diffToolJarPath);
+        diffCmd.add("--patchReport");
+        diffCmd.add(patchReport);
+        diffCmd.add("--output");
+        diffCmd.add(outputDir);
+        diffCmd.add("--patchConfig");
+        diffCmd.add(new File((String) cfg.get("patchConfig")).getName());
 
         if ("diff".equals(cfg.get("mode"))) {
             final String baseReport = Paths.get((String) cfg.get("masterReportsDir"),
                     projectName,
                     "checkstyle-result.xml").toString();
-            diffCmdBuilder.append(String.format(Locale.getDefault(),
-                    " --baseReport %s --baseConfig %s",
-                    baseReport,
-                    new File((String) cfg.get("baseConfig")).getName()));
+            diffCmd.add("--baseReport");
+            diffCmd.add(baseReport);
+            diffCmd.add("--baseConfig");
+            diffCmd.add(new File((String) cfg.get("baseConfig")).getName());
         }
 
-        if ((boolean) cfg.get("shortFilePaths")) {
-            diffCmdBuilder.append(" --shortFilePaths");
+        if (refFilesDir != null && !refFilesDir.isEmpty() && new File(refFilesDir).isDirectory()) {
+            diffCmd.add("--refFiles");
+            diffCmd.add(refFilesDir);
         }
 
-        CommandsUtil.executeCmd(diffCmdBuilder.toString());
+        if (Boolean.TRUE.equals(cfg.get("shortFilePaths"))) {
+            diffCmd.add("--shortFilePaths");
+        }
+
+        return diffCmd;
+    }
+
+    /**
+     * Generates a diff report for a specific project.
+     *
+     * @param cfg Configuration parameters.
+     * @param diffToolJarPath Path to the diff tool JAR.
+     * @param projectName The name of the project to generate the report for.
+     * @param refFilesDir Resolved reference directory for the project, or {@code null}.
+     * @throws Exception if an error occurs while generating the project diff report.
+     */
+    private static void generateProjectDiffReport(final Map<String, Object> cfg,
+                                                  final String diffToolJarPath,
+                                                  final String projectName,
+                                                  final String refFilesDir) throws Exception {
+        logConfigContents((String) cfg.get("patchConfig"));
+        if ("diff".equals(cfg.get("mode"))) {
+            logConfigContents((String) cfg.get("baseConfig"));
+        }
+
+        final List<String> diffCmd =
+                buildDiffCommand(cfg, diffToolJarPath, projectName, refFilesDir);
+        CommandsUtil.executeCmd(diffCmd);
     }
 
     /**
@@ -1850,6 +1920,7 @@ public final class DiffTool {
             config.put("baseConfig", baseConfig);
             config.put("patchConfig", patchConfig);
             config.put("shortFilePaths", shortFilePaths);
+            config.put("listOfProjects", listOfProjects);
             config.put("mode", mode);
             config.put("allowExcludes", allowExcludes);
             config.put("useShallowClone", useShallowClone);
