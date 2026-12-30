@@ -23,7 +23,13 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+
+import org.eclipse.jgit.api.Git;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 /**
  * Test class for GitCommands.
@@ -82,5 +88,41 @@ class GitCommandsTest {
     void testGetResetCmdGitRepoWithTag() {
         final String cmd = GitCommands.getResetCmd("v1.0");
         assertEquals("git reset --hard refs/tags/v1.0", cmd, "Unexpected reset command");
+    }
+
+    /**
+     * Tests cloneRepository with a file:// URL and a non-default branch reference.
+     *
+     * @param tempDir temporary directory for isolated test artifacts
+     * @throws Exception if an error occurs during repository setup or cloning
+     */
+    @Test
+    void testCloneRepositoryFileUrlWithNonDefaultBranch(@TempDir final Path tempDir)
+            throws Exception {
+        final Path sourceRepo = tempDir.resolve("source-repo");
+        Files.createDirectories(sourceRepo);
+        Files.writeString(sourceRepo.resolve("Main.java"),
+                "class Main {}\n", StandardCharsets.UTF_8);
+
+        try (Git git = Git.init().setDirectory(sourceRepo.toFile())
+                .setInitialBranch("main").call()) {
+            git.add().addFilepattern(".").call();
+            git.commit().setSign(false).setMessage("init main").call();
+            git.checkout().setCreateBranch(true).setName("feature").call();
+            Files.writeString(sourceRepo.resolve("Feature.java"),
+                    "class Feature {}\n", StandardCharsets.UTF_8);
+            git.add().addFilepattern(".").call();
+            git.commit().setSign(false).setMessage("init feature").call();
+            git.checkout().setName("main").call();
+        }
+
+        final Path reposDir = tempDir.resolve("repositories");
+        Files.createDirectories(reposDir);
+
+        GitCommands.cloneRepository("test-repo", sourceRepo.toUri().toString(),
+                "feature", reposDir.toString());
+
+        assertTrue(Files.exists(reposDir.resolve("test-repo").resolve("Feature.java")),
+                "Cloned repository should be reset to the requested feature branch");
     }
 }
