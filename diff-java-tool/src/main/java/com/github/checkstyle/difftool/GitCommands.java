@@ -226,13 +226,20 @@ public final class GitCommands {
     public static void resetRepositoryToCommit(final String commitId,
                                                final String srcDestinationDir)
             throws IOException, InterruptedException {
+        final File repoDir = new File(srcDestinationDir);
         if (!isGitSha(commitId)) {
             // If commitId is a branch or tag, fetch more data and then reset
             fetchAdditionalData(srcDestinationDir, commitId);
         }
-        final String resetCmd = getResetCmd(commitId);
+        final String resetCmd;
+        if (isGitSha(commitId) || isTag(commitId, repoDir)) {
+            resetCmd = getResetCmd(commitId);
+        }
+        else {
+            resetCmd = "git reset --hard " + commitId;
+        }
         LOGGER.info("Resetting git sources to commit '" + commitId + "'");
-        CommandsUtil.executeCmd(resetCmd, new File(srcDestinationDir));
+        CommandsUtil.executeCmd(resetCmd, repoDir);
     }
 
     /**

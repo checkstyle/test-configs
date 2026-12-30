@@ -81,15 +81,6 @@ jobs:
           git add dummy.java
           git commit -m "Temporary change for testing"
 
-      - name: Initialize git repository in 'diff-java-tool'
-        run: |
-          cd diff-java-tool
-          git init --initial-branch=main
-          git config user.email "github-actions@github.com"
-          git config user.name "GitHub Actions"
-          git add .
-          git commit -m "Initialize diff-java-tool repository"
-
       - name: Execute diff-java-tool.jar with config
         env:
           CONFIG_XML: "${{ github.workspace }}/${{ env.CONFIG_DIR }}/config.xml"
